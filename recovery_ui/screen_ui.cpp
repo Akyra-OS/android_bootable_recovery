@@ -840,7 +840,7 @@ void ScreenRecoveryUI::draw_screen_locked() {
   gr_clear();
 
   draw_menu_and_text_buffer_locked(GetMenuHelpMessage());
-  if (!AkyraScreen(fastbootd_logo_enabled_)) draw_battery_capacity_locked();
+  if (!AkyraScreen(false)) draw_battery_capacity_locked();
 }
 
 // Draws the menu and text buffer on the screen. Should only be called with updateMutex locked.
@@ -855,6 +855,10 @@ struct AkyraAssets {
   std::unique_ptr<GRSurface> bg, head, btn[kAkyraItems][2];
   std::unique_ptr<GRSurface> sub, card[2];
   GRFont* font = nullptr;
+  std::unique_ptr<GRSurface> fb_head, fb_btn[kAkyraItems][2];
+  bool fb_ok = false;
+  std::unique_ptr<GRSurface> bat[21][2];
+  bool bat_ok = false;
   bool ok = false;
 };
 
@@ -888,14 +892,29 @@ static const AkyraAssets& Akyra() {
     a.card[1] = AkyraLoad("akyra_card_1");
     a.ok = a.ok && a.sub && a.card[0] && a.card[1];
     if (gr_init_font("akyra_font", &a.font) < 0) a.font = nullptr;
+    a.fb_head = AkyraLoad(slot_b ? "akyra_fb_head_b" : "akyra_fb_head_a");
+    a.fb_ok = a.ok && a.fb_head;
+    for (int i = 0; i < kAkyraItems; ++i) {
+      for (int j = 0; j < 2; ++j) {
+        a.fb_btn[i][j] = AkyraLoad("akyra_fb_btn" + std::to_string(i) + "_" + std::to_string(j));
+        a.fb_ok = a.fb_ok && a.fb_btn[i][j];
+      }
+    }
+    a.bat_ok = true;
+    for (int i = 0; i <= 20; ++i) {
+      for (int j = 0; j < 2; ++j) {
+        a.bat[i][j] = AkyraLoad("akyra_bat_" + std::to_string(i) + "_" + std::to_string(j));
+        a.bat_ok = a.bat_ok && a.bat[i][j];
+      }
+    }
     return a;
   }();
   return assets;
 }
 
 static bool AkyraActive(const Menu* menu, bool fastbootd) {
-  return menu && !fastbootd && menu->IsMain() && menu->ItemsCount() == kAkyraItems &&
-         gr_fb_width() == 1080 && gr_fb_height() == 2400 && Akyra().ok;
+  return menu && menu->IsMain() && menu->ItemsCount() == kAkyraItems && gr_fb_width() == 1080 &&
+         gr_fb_height() == 2400 && (fastbootd ? Akyra().fb_ok : Akyra().ok);
 }
 
 static bool AkyraScreen(bool fastbootd) {
@@ -918,6 +937,19 @@ static void AkyraLabel(int x, int card_top, const std::string& text) {
   gr_text(AkyraFont(), x, card_top + (kAkyraCardPitch - h) / 2, text.substr(0, 36).c_str(), false);
 }
 
+// Percentage text and icon, drawn at the right end of the header row.
+static const GRSurface* AkyraBatteryIcon(int percent, bool charging) {
+  const auto& a = Akyra();
+  if (!a.bat_ok) return nullptr;
+  const int level = (std::max(0, std::min(100, percent)) + 4) / 5;
+  const std::string text = std::to_string(percent) + "%";
+  int w = 0, h = 0;
+  gr_font_size(AkyraFont(), &w, &h);
+  gr_color(169, 179, 201, 255);
+  gr_text(AkyraFont(), 948 - static_cast<int>(text.size()) * w, 100 - h / 2, text.c_str(), false);
+  return a.bat[level][charging ? 1 : 0].get();
+}
+
 void ScreenRecoveryUI::draw_menu_and_text_buffer_locked(
     const std::vector<std::string>& help_message) {
   int y = margin_height_;
@@ -928,9 +960,21 @@ void ScreenRecoveryUI::draw_menu_and_text_buffer_locked(
       DrawSurface(s, 0, 0, gr_get_width(s), gr_get_height(s), 0, top);
     };
     blit(a.bg.get(), 0);
-    blit(a.head.get(), 0);
+    const bool fb = fastbootd_logo_enabled_;
+    blit(fb ? a.fb_head.get() : a.head.get(), 0);
+    if (!is_battery_less) {
+      if (const GRSurface* icon = AkyraBatteryIcon(batt_capacity_, charging_)) {
+        DrawSurface(icon, 0, 0, gr_get_width(icon), gr_get_height(icon), 958, 76);
+      }
+    }
     for (int i = 0; i < kAkyraItems; ++i) {
-      blit(a.btn[i][menu_->selection() == i].get(), kAkyraTop + i * kAkyraPitch);
+      const int sel = menu_->selection() == i;
+      blit(fb ? a.fb_btn[i][sel].get() : a.btn[i][sel].get(), kAkyraTop + i * kAkyraPitch);
+    }
+    // Device information (product, bootloader version and so on) in fastbootd.
+    if (fb && !title_lines_.empty()) {
+      SetColor(UIElement::INFO);
+      DrawTextLines(62, 170, title_lines_);
     }
     // Keep status messages visible between the buttons and the footer.
     SetColor(UIElement::LOG);
@@ -952,6 +996,11 @@ void ScreenRecoveryUI::draw_menu_and_text_buffer_locked(
     };
     blit(a.sub.get(), 0);
     blit(a.head.get(), 0);
+    if (!is_battery_less) {
+      if (const GRSurface* icon = AkyraBatteryIcon(batt_capacity_, charging_)) {
+        DrawSurface(icon, 0, 0, gr_get_width(icon), gr_get_height(icon), 958, 76);
+      }
+    }
     int bottom = 180;
     if (menu_) {
       auto* menu = static_cast<TextMenu*>(menu_.get());
