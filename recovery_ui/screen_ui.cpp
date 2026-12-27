@@ -593,53 +593,53 @@ void ScreenRecoveryUI::SetColor(UIElement e) const {
       if (fastbootd_logo_enabled_)
         gr_color(0xfd, 0x35, 0x35, 255);
       else
-        gr_color(0xc7, 0x15, 0x85, 255);
+        gr_color(0xf5, 0x9e, 0x0b, 255);
       break;
     case UIElement::INFO:
       if (fastbootd_logo_enabled_)
-        gr_color(0xdc, 0x9a, 0xbe, 255);
+        gr_color(0x94, 0xa3, 0xb8, 255);
       else
-        gr_color(0xbc, 0xd4, 0xff, 255);
+        gr_color(0x94, 0xa3, 0xb8, 255);
       break;
     case UIElement::HEADER:
       if (fastbootd_logo_enabled_)
-        gr_color(0xdc, 0x9a, 0xbe, 255);
+        gr_color(0x38, 0xbd, 0xf8, 255);
       else
-        gr_color(0xbc, 0xd4, 0xff, 255);
+        gr_color(0x38, 0xbd, 0xf8, 255);
       break;
     case UIElement::MENU:
-      gr_color(0xd8, 0xd8, 0xd8, 255);
+      gr_color(0xe2, 0xe8, 0xf0, 255);
       break;
     case UIElement::MENU_BG:
       if (fastbootd_logo_enabled_)
-        gr_color(0xe6 * 0.20, 0x51 * 0.20, 0x00 * 0.20, 255);
+        gr_color(0x0e, 0x12, 0x1d, 255);
       else
-        gr_color(0x7c * 0.20, 0x4d * 0.20, 0xff * 0.20, 255);
+        gr_color(0x07, 0x09, 0x0f, 255);
       break;
     case UIElement::MENU_SEL_BG:
     case UIElement::SCROLLBAR:
       if (fastbootd_logo_enabled_)
-        gr_color(0xea, 0x66, 0x92, 255);
+        gr_color(0x63, 0x5b, 0xff, 255);
       else
-        gr_color(0x71, 0x9d, 0xf3, 255);
+        gr_color(0x1c, 0x24, 0x38, 255);
       break;
     case UIElement::MENU_SEL_BG_ACTIVE:
-      gr_color(0, 156, 100, 255);
+      gr_color(0x63, 0x5b, 0xff, 255);
       break;
     case UIElement::MENU_SEL_FG:
       if (fastbootd_logo_enabled_)
-        gr_color(0, 0, 0, 255);
+        gr_color(0xff, 0xff, 0xff, 255);
       else
-        gr_color(0xd8, 0xd8, 0xd8, 255);
+        gr_color(0x38, 0xbd, 0xf8, 255);
       break;
     case UIElement::LOG:
-      gr_color(196, 196, 196, 255);
+      gr_color(0x94, 0xa3, 0xb8, 255);
       break;
     case UIElement::TEXT_FILL:
-      gr_color(0, 0, 0, 160);
+      gr_color(0x07, 0x09, 0x0f, 210);
       break;
     default:
-      gr_color(255, 255, 255, 255);
+      gr_color(0xff, 0xff, 0xff, 255);
       break;
   }
 }
@@ -825,6 +825,8 @@ std::vector<std::string> ScreenRecoveryUI::GetMenuHelpMessage() const {
   return HasTouchScreen() ? NO_HELP : HasThreeButtons() ? REGULAR_HELP : LONG_PRESS_HELP;
 }
 
+static bool AkyraScreen(bool fastbootd);
+
 // Redraws everything on the screen. Does not flip pages. Should only be called with updateMutex
 // locked.
 void ScreenRecoveryUI::draw_screen_locked() {
@@ -838,13 +840,146 @@ void ScreenRecoveryUI::draw_screen_locked() {
   gr_clear();
 
   draw_menu_and_text_buffer_locked(GetMenuHelpMessage());
-  draw_battery_capacity_locked();
+  if (!AkyraScreen(fastbootd_logo_enabled_)) draw_battery_capacity_locked();
 }
 
 // Draws the menu and text buffer on the screen. Should only be called with updateMutex locked.
+// AKYRA main menu: full-screen artwork for a 1080x2400 panel.
+static constexpr int kAkyraItems = 4;
+static constexpr int kAkyraTop = 1230;
+static constexpr int kAkyraPitch = 180;
+// Visible pill inside each strip.
+static constexpr int kAkyraHitX = 120, kAkyraHitW = 840, kAkyraHitY = 18, kAkyraHitH = 144;
+
+struct AkyraAssets {
+  std::unique_ptr<GRSurface> bg, head, btn[kAkyraItems][2];
+  std::unique_ptr<GRSurface> sub, card[2];
+  GRFont* font = nullptr;
+  bool ok = false;
+};
+
+static constexpr int kAkyraCardPitch = 132, kAkyraBackY = 170;
+static int g_akyra_sub_top = 0;
+
+static std::unique_ptr<GRSurface> AkyraLoad(const std::string& name) {
+  GRSurface* surface = nullptr;
+  if (res_create_display_surface(name.c_str(), &surface) < 0) {
+    LOG(ERROR) << "AKYRA: missing " << name;
+    return nullptr;
+  }
+  return std::unique_ptr<GRSurface>(surface);
+}
+
+static const AkyraAssets& Akyra() {
+  static const AkyraAssets assets = [] {
+    AkyraAssets a;
+    a.bg = AkyraLoad("akyra_bg");
+    const bool slot_b = android::base::GetProperty("ro.boot.slot_suffix", "") == "_b";
+    a.head = AkyraLoad(slot_b ? "akyra_head_b" : "akyra_head_a");
+    a.ok = a.bg && a.head;
+    for (int i = 0; i < kAkyraItems; ++i) {
+      for (int j = 0; j < 2; ++j) {
+        a.btn[i][j] = AkyraLoad("akyra_btn" + std::to_string(i) + "_" + std::to_string(j));
+        a.ok = a.ok && a.btn[i][j];
+      }
+    }
+    a.sub = AkyraLoad("akyra_sub");
+    a.card[0] = AkyraLoad("akyra_card_0");
+    a.card[1] = AkyraLoad("akyra_card_1");
+    a.ok = a.ok && a.sub && a.card[0] && a.card[1];
+    if (gr_init_font("akyra_font", &a.font) < 0) a.font = nullptr;
+    return a;
+  }();
+  return assets;
+}
+
+static bool AkyraActive(const Menu* menu, bool fastbootd) {
+  return menu && !fastbootd && menu->IsMain() && menu->ItemsCount() == kAkyraItems &&
+         gr_fb_width() == 1080 && gr_fb_height() == 2400 && Akyra().ok;
+}
+
+static bool AkyraScreen(bool fastbootd) {
+  return !fastbootd && gr_fb_width() == 1080 && gr_fb_height() == 2400 && Akyra().ok;
+}
+
+// Submenus are always TextMenu (GraphicMenu reports IsMain()).
+static bool AkyraSub(const Menu* menu, bool fastbootd) {
+  return menu && !menu->IsMain() && AkyraScreen(fastbootd);
+}
+
+static const GRFont* AkyraFont() {
+  return Akyra().font ? Akyra().font : gr_sys_font();
+}
+
+static void AkyraLabel(int x, int card_top, const std::string& text) {
+  int w = 0, h = 0;
+  gr_font_size(AkyraFont(), &w, &h);
+  gr_color(255, 255, 255, 255);
+  gr_text(AkyraFont(), x, card_top + (kAkyraCardPitch - h) / 2, text.substr(0, 36).c_str(), false);
+}
+
 void ScreenRecoveryUI::draw_menu_and_text_buffer_locked(
     const std::vector<std::string>& help_message) {
   int y = margin_height_;
+
+  if (AkyraActive(menu_.get(), fastbootd_logo_enabled_)) {
+    const auto& a = Akyra();
+    auto blit = [this](const GRSurface* s, int top) {
+      DrawSurface(s, 0, 0, gr_get_width(s), gr_get_height(s), 0, top);
+    };
+    blit(a.bg.get(), 0);
+    blit(a.head.get(), 0);
+    for (int i = 0; i < kAkyraItems; ++i) {
+      blit(a.btn[i][menu_->selection() == i].get(), kAkyraTop + i * kAkyraPitch);
+    }
+    // Keep status messages visible between the buttons and the footer.
+    SetColor(UIElement::LOG);
+    int row = text_row_;
+    size_t count = 0;
+    for (int ty = 2250 - char_height_; ty >= kAkyraTop + kAkyraItems * kAkyraPitch &&
+                                       count < text_rows_;
+         ty -= char_height_, ++count) {
+      DrawTextLine(margin_width_, ty, text_[row], false);
+      if (--row < 0) row = text_rows_ - 1;
+    }
+    return;
+  }
+
+  if (AkyraScreen(fastbootd_logo_enabled_) && (!menu_ || !menu_->IsMain())) {
+    const auto& a = Akyra();
+    auto blit = [this](const GRSurface* g, int top) {
+      DrawSurface(g, 0, 0, gr_get_width(g), gr_get_height(g), 0, top);
+    };
+    blit(a.sub.get(), 0);
+    blit(a.head.get(), 0);
+    int bottom = 180;
+    if (menu_) {
+      auto* menu = static_cast<TextMenu*>(menu_.get());
+      blit(a.card[menu->selection() == -1].get(), kAkyraBackY);
+      AkyraLabel(180, kAkyraBackY, "< Back");
+      int top = kAkyraBackY + kAkyraCardPitch + 30;
+      SetColor(UIElement::HEADER);
+      top += DrawWrappedTextLines(120, top, menu->text_headers()) + 30;
+      g_akyra_sub_top = top;
+      const int fit = std::max(1, (2070 - top) / kAkyraCardPitch);
+      menu->SetMenuHeight(fit * (MenuItemHeight() + MenuItemSpacing()));
+      for (size_t i = menu->MenuStart(); i < menu->MenuEnd(); ++i) {
+        blit(a.card[static_cast<int>(i) == menu->selection()].get(), top);
+        AkyraLabel(180, top, menu->TextItem(i));
+        top += kAkyraCardPitch;
+      }
+      bottom = top + 20;
+    }
+    SetColor(UIElement::LOG);
+    int row = text_row_;
+    size_t count = 0;
+    for (int ty = 2250 - char_height_; ty >= bottom && count < text_rows_;
+         ty -= char_height_, ++count) {
+      DrawTextLine(margin_width_, ty, text_[row], false);
+      if (--row < 0) row = text_rows_ - 1;
+    }
+    return;
+  }
 
   if (menu_) {
     auto& logo = fastbootd_logo_enabled_ ? fastbootd_logo_ : lineage_logo_;
@@ -1547,6 +1682,37 @@ int ScreenRecoveryUI::SelectMenu(const Point& p) {
 
   int new_sel = Device::kNoAction;
   std::lock_guard<std::mutex> lg(updateMutex);
+  if (AkyraActive(menu_.get(), fastbootd_logo_enabled_)) {
+    const int rel = point.y() - kAkyraTop;
+    if (rel < 0 || point.x() < kAkyraHitX || point.x() > kAkyraHitX + kAkyraHitW) {
+      return Device::kNoAction;
+    }
+    const int index = rel / kAkyraPitch;
+    const int inside = rel % kAkyraPitch;
+    if (index >= kAkyraItems || inside < kAkyraHitY || inside > kAkyraHitY + kAkyraHitH) {
+      return Device::kNoAction;
+    }
+    const int old_sel = menu_->selection();
+    new_sel = menu_->SelectVisible(index);
+    if (new_sel != old_sel) update_screen_locked();
+    return new_sel;
+  }
+  if (AkyraSub(menu_.get(), fastbootd_logo_enabled_)) {
+    if (point.x() < kAkyraHitX || point.x() > kAkyraHitX + kAkyraHitW) return Device::kNoAction;
+    if (point.y() >= kAkyraBackY && point.y() < kAkyraBackY + kAkyraCardPitch) {
+      return Device::kGoBack;
+    }
+    auto* menu = static_cast<TextMenu*>(menu_.get());
+    const int rel = point.y() - g_akyra_sub_top;
+    const int index = rel / kAkyraCardPitch;
+    if (rel < 0 || index >= static_cast<int>(menu->MenuEnd() - menu->MenuStart())) {
+      return Device::kNoAction;
+    }
+    const int old_sel = menu->selection();
+    new_sel = menu->SelectVisible(index);
+    if (new_sel != old_sel) update_screen_locked();
+    return new_sel;
+  }
   if (menu_) {
     if (!menu_->IsMain()) {
       // Back arrow hitbox
